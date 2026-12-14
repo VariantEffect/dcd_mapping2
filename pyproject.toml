@@ -75,10 +75,11 @@ Source = "https://github.com/ave-dcd/dcd_mapping"
 
 
 [build-system]
-requires = ["setuptools>=64", "setuptools_scm>=8"]
+requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools_scm]
+[tool.setuptools.dynamic]
+version = {attr = "dcd_mapping.version.dcd_mapping_version"}
 
 [tool.pytest.ini_options]
 addopts = "--cov=src --cov-report term-missing"
