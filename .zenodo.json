@@ -1,0 +1,14 @@
+{
+  "title": "MaveDB variant mapper (dcd_mapping2)",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "mit",
+  "keywords": [
+    "MaveDB",
+    "multiplexed assays of variant effect",
+    "MAVE",
+    "variant effect",
+    "GA4GH",
+    "VRS"
+  ]
+}
