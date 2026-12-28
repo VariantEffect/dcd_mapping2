@@ -67,8 +67,28 @@ def authentication_header() -> dict | None:
     return {"X-API-key": MAVEDB_API_KEY} if MAVEDB_API_KEY is not None else None
 
 
+def _is_mavedb_url(url: httpx.URL) -> bool:
+    """Whether a URL has the same scheme, host and port as the configured MaveDB API."""
+    if not MAVEDB_BASE_URL:
+        return False
+    base = httpx.URL(MAVEDB_BASE_URL)
+    return (url.scheme, url.host, url.port) == (base.scheme, base.host, base.port)
+
+
+def _drop_api_key_outside_mavedb(request: httpx.Request) -> None:
+    """Remove the MaveDB API key from a request to any other host.
+
+    httpx runs request hooks on every redirect. On its own it strips only ``Authorization`` when a
+    redirect changes host, so the key would be forwarded.
+    """
+    if not _is_mavedb_url(request.url):
+        request.headers.pop("X-API-key", None)
+
+
 def http_download(url: str, out_path: Path, silent: bool = True) -> Path:
-    """Download a file via HTTP.
+    """Download a file via HTTP, following redirects.
+
+    The MaveDB API key is sent only to MaveDB, never to another host or a redirect's target.
 
     :param url: location of file to retrieve
     :param out_path: location to save file to
@@ -78,7 +98,15 @@ def http_download(url: str, out_path: Path, silent: bool = True) -> Path:
     """
     if not silent:
         click.echo(f"Downloading {out_path.name} to {out_path.parents[0].absolute()}")
-    with httpx.stream("GET", url, timeout=60, headers=authentication_header()) as r:
+    with (
+        httpx.Client(
+            timeout=60,
+            headers=authentication_header(),
+            follow_redirects=True,
+            event_hooks={"request": [_drop_api_key_outside_mavedb]},
+        ) as client,
+        client.stream("GET", url) as r,
+    ):
         r.raise_for_status()
         total_size = int(r.headers.get("content-length", 0))
         with out_path.open("wb") as h:
