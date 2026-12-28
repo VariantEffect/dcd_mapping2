@@ -9,12 +9,15 @@ import httpx
 import pytest
 import respx
 
+from dcd_mapping import mavedb_data
+from dcd_mapping.exceptions import ScoresetNotSupportedError
 from dcd_mapping.mavedb_data import (
     convert_target_to_protein,
     get_scoreset_metadata,
     get_scoreset_records,
 )
 from dcd_mapping.schemas import (
+    ScoresetMetadata,
     TargetGene,
     TargetSequenceType,
     TargetType,
@@ -119,6 +122,46 @@ def test_get_scoreset_records(
         assert (
             len(scoreset_records["BRCA1 translation start through RING domain"]) == 853
         )
+
+
+@pytest.fixture
+def stored_scores(resources_data_dir: Path):
+    """Store a scores CSV of the given length, so it's read instead of downloaded"""
+    metadata = ScoresetMetadata(
+        urn="urn:mavedb:00000001-a-1", target_genes={"t": _dna_target("t")}
+    )
+
+    def _store(n_variants: int) -> ScoresetMetadata:
+        rows = [
+            f"{metadata.urn}#{i},c.{i}A>G,NA,NA,1" for i in range(1, n_variants + 1)
+        ]
+        (resources_data_dir / f"{metadata.urn}_scores.csv").write_text(
+            "\n".join(["accession,hgvs_nt,hgvs_splice,hgvs_pro,score", *rows])
+        )
+        return metadata
+
+    return _store
+
+
+def test_a_score_set_over_the_size_limit_is_not_supported(
+    resources_data_dir: Path, stored_scores, monkeypatch
+):
+    monkeypatch.setattr(mavedb_data, "MAX_SCORE_SET_VARIANTS", 1000)
+    metadata = stored_scores(1001)
+
+    with pytest.raises(ScoresetNotSupportedError, match="more than 1,000 variants"):
+        get_scoreset_records(metadata, dcd_mapping_dir=resources_data_dir)
+
+
+def test_a_score_set_at_the_size_limit_is_loaded(
+    resources_data_dir: Path, stored_scores, monkeypatch
+):
+    monkeypatch.setattr(mavedb_data, "MAX_SCORE_SET_VARIANTS", 1000)
+    metadata = stored_scores(1000)
+
+    records = get_scoreset_records(metadata, dcd_mapping_dir=resources_data_dir)
+
+    assert len(records["t"]) == 1000
 
 
 def _dna_target(
