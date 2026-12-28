@@ -47,6 +47,13 @@ class BlatNotFoundError(AlignmentError):
     """Raise when BLAT binary appears to be missing."""
 
 
+class BlatKilledError(Exception):
+    """Raise when a signal ends BLAT, e.g. SIGKILL when the host runs out of memory.
+
+    Not an :class:`AlignmentError`: it says nothing about the input, so the caller should retry it.
+    """
+
+
 ### Custom Exceptions for Data Lookup Errors ###
 
 

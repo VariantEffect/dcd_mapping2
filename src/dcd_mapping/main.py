@@ -17,6 +17,7 @@ from dcd_mapping.annotate import (
 )
 from dcd_mapping.exceptions import (
     AlignmentError,
+    BlatKilledError,
     BlatNotFoundError,
     DataLookupError,
     MissingSequenceIdError,
@@ -177,6 +178,9 @@ async def map_scoreset(
         msg = "BLAT command appears missing. Ensure it is available on the $PATH or use the environment variable BLAT_BIN_PATH to point to it. See instructions in the README prerequisites section for more."
         _emit_info(msg, silent, logging.ERROR)
         raise
+    except BlatKilledError as e:
+        _emit_info(str(e), silent, logging.ERROR)
+        raise
     except ResourceAcquisitionError as e:
         _emit_info(f"BLAT resource could not be acquired: {e}", silent, logging.ERROR)
         raise
@@ -266,7 +270,15 @@ async def map_scoreset(
                 metadata,
                 vrs_results[target_gene],
             )
+    except (BlatKilledError, BlatNotFoundError) as e:
+        _emit_info(
+            f"BLAT failed during VRS mapping: {type(e).__name__} {e}",
+            silent,
+            logging.ERROR,
+        )
+        raise
     except (
+        AlignmentError,
         MissingSequenceIdError,
         UnsupportedReferenceSequencePrefixError,
         UnsupportedReferenceSequenceNameSpaceError,
