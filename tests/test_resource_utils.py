@@ -5,8 +5,10 @@ from unittest import mock
 
 import httpx
 import pytest
+import respx
 
-from dcd_mapping.resource_utils import request_with_backoff
+from dcd_mapping import resource_utils
+from dcd_mapping.resource_utils import http_download, request_with_backoff
 
 
 class _DummyResponse:
@@ -205,3 +207,67 @@ def test_kwargs_are_passed_through_to_requests_get():
         assert called_kwargs["headers"] == {"X-Test": "1"}
         assert called_kwargs["params"] == {"q": "x"}
         assert called_kwargs["timeout"] == 60
+
+
+API_KEY = {"X-API-key": "test-key"}
+
+
+@pytest.fixture
+def _mavedb_credentials(monkeypatch):
+    monkeypatch.setattr(resource_utils, "MAVEDB_API_KEY", "test-key")
+    monkeypatch.setattr(resource_utils, "MAVEDB_BASE_URL", "https://api.mavedb.test")
+
+
+@pytest.mark.usefixtures("_mavedb_credentials")
+def test_download_follows_redirect_without_sending_the_api_key(tmp_path):
+    with respx.mock:
+        first = respx.get("https://github.test/scores.zip").respond(
+            302, headers={"Location": "https://objects.test/scores.zip"}
+        )
+        second = respx.get("https://objects.test/scores.zip").respond(content=b"data")
+        out = http_download("https://github.test/scores.zip", tmp_path / "scores.zip")
+    assert out.read_bytes() == b"data"
+    for route in (first, second):
+        assert "X-API-key" not in route.calls.last.request.headers
+
+
+@pytest.mark.usefixtures("_mavedb_credentials")
+def test_download_from_mavedb_sends_the_api_key(tmp_path):
+    with respx.mock:
+        route = respx.get("https://api.mavedb.test/scores", headers=API_KEY).respond(
+            content=b"data"
+        )
+        http_download("https://api.mavedb.test/scores", tmp_path / "scores")
+    assert route.called
+
+
+@pytest.mark.usefixtures("_mavedb_credentials")
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://bucket.test/scores",
+        "https://api.mavedb.test.evil.test/scores",
+        "http://api.mavedb.test/scores",
+    ],
+)
+def test_redirect_away_from_mavedb_drops_the_api_key(tmp_path, target):
+    with respx.mock:
+        respx.get("https://api.mavedb.test/scores", headers=API_KEY).respond(
+            302, headers={"Location": target}
+        )
+        redirected = respx.get(target).respond(content=b"data")
+        http_download("https://api.mavedb.test/scores", tmp_path / "scores")
+    assert "X-API-key" not in redirected.calls.last.request.headers
+
+
+@pytest.mark.usefixtures("_mavedb_credentials")
+def test_redirect_within_mavedb_keeps_the_api_key(tmp_path):
+    with respx.mock:
+        respx.get("https://api.mavedb.test/scores").respond(
+            307, headers={"Location": "/scores/"}
+        )
+        redirected = respx.get("https://api.mavedb.test/scores/").respond(
+            content=b"data"
+        )
+        http_download("https://api.mavedb.test/scores", tmp_path / "scores")
+    assert redirected.calls.last.request.headers["X-API-key"] == "test-key"
