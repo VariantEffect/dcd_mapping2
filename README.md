@@ -43,6 +43,8 @@ $ dcd-map urn:mavedb:00000083-c-1
 
 Output is saved in the format `<URN>_mapping_results_<ISO datetime>.json` in the directory specified by the environment variable `MAVEDB_STORAGE_DIR`, or `~/.local/share/dcd-mapping` by default.
 
+A score set with more than `MAX_SCORE_SET_VARIANTS` variants (default 100000) is reported as not supported, because the mapper holds a whole score set in memory.
+
 Use `dcd-map --help` to see other available options.
 
 ## Mapping output
