@@ -56,7 +56,7 @@ RUN mkdir -p $WAGS_TAILS_DIR/ucsc-chainfile && cd $WAGS_TAILS_DIR/ucsc-chainfile
     curl -fLO https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz && \
     curl -fLO https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/hg38ToHg19.over.chain.gz && \
     printf '%s\n' \
-        "35887f73fe5e2231656504d1f6430900  hg19ToHg38.over.chain.gz" \
+        "b98bdc3f4942e6b0f8b55fd830edc206  hg19ToHg38.over.chain.gz" \
         "ff3031d93792f4cbb86af44055efd903  hg38ToHg19.over.chain.gz" | md5sum -c - && \
     gunzip -c hg19ToHg38.over.chain.gz > chainfile_hg19_to_hg38_.chain && \
     gunzip -c hg38ToHg19.over.chain.gz > chainfile_hg38_to_hg19_.chain && \
