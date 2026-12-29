@@ -6,6 +6,7 @@ Much of this can/should be replaced by the ``mavetools`` library? (and/or ``wags
 import csv
 import json
 import logging
+import os
 import tempfile
 import zipfile
 from collections.abc import Callable
@@ -49,6 +50,9 @@ __all__ = [
 ]
 
 _logger = logging.getLogger(__name__)
+
+# The mapper holds a whole score set in memory, on a host it shares with MaveDB's workers.
+MAX_SCORE_SET_VARIANTS = int(os.environ.get("MAX_SCORE_SET_VARIANTS", "100000"))
 
 
 def get_scoreset_urns() -> set[str]:
@@ -242,11 +246,17 @@ def _load_scoreset_records(
 
     This method is intentionally identified as "private", but is refactored out for
     use during testing.
+
+    :raise ScoresetNotSupportedError: if the score set has more than
+        ``MAX_SCORE_SET_VARIANTS`` variants, or a row can't be tied to a target
     """
     scores_data: dict[str, list[ScoreRow]] = {}
     with path.open() as csvfile:
         reader = csv.DictReader(csvfile)
-        for row in reader:
+        for row_number, row in enumerate(reader, start=1):
+            if row_number > MAX_SCORE_SET_VARIANTS:
+                msg = f"Score set {metadata.urn} is too large to map: it has more than {MAX_SCORE_SET_VARIANTS:,} variants, the most the mapper supports."
+                raise ScoresetNotSupportedError(msg)
             if is_missing_value(row["score"]):
                 row["score"] = None
             else:
@@ -306,6 +316,8 @@ def get_scoreset_records(
     :return: Array of individual ScoreRow objects, containing information like protein
         changes and scores
     :raise ResourceAcquisitionError: if unable to fetch file
+    :raise ScoresetNotSupportedError: if the score set is too large, or a row can't be
+        tied to a target
     """
     if not dcd_mapping_dir:
         dcd_mapping_dir = LOCAL_STORE_PATH

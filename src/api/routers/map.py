@@ -15,6 +15,7 @@ from dcd_mapping.annotate import (
 )
 from dcd_mapping.exceptions import (
     AlignmentError,
+    BlatKilledError,
     BlatNotFoundError,
     DataLookupError,
     MissingSequenceIdError,
@@ -43,6 +44,8 @@ router = APIRouter(
 )
 
 _logger = logging.getLogger(__name__)
+
+BLAT_NOT_FOUND_MESSAGE = "BLAT command appears missing. Ensure it is available on the $PATH or use the environment variable BLAT_BIN_PATH to point to it. See instructions in the README prerequisites section for more."
 
 
 @router.post(path="/map/{urn}", status_code=200, response_model=ScoresetMapping)
@@ -82,9 +85,12 @@ async def map_scoreset(urn: str, store_path: Path | None = None) -> JSONResponse
     try:
         alignment_results = build_alignment_result(metadata, True)
     except BlatNotFoundError as e:
-        msg = "BLAT command appears missing. Ensure it is available on the $PATH or use the environment variable BLAT_BIN_PATH to point to it. See instructions in the README prerequisites section for more."
+        msg = BLAT_NOT_FOUND_MESSAGE
         _logger.error("BLAT not found for %s: %s", urn, e)
         raise HTTPException(status_code=500, detail=msg) from e
+    except BlatKilledError as e:
+        _logger.error("BLAT killed for %s: %s", urn, e)
+        raise HTTPException(status_code=500, detail=str(e)) from e
     except ResourceAcquisitionError as e:
         msg = f"BLAT resource could not be acquired: {e}"
         _logger.error(msg)
@@ -146,7 +152,15 @@ async def map_scoreset(urn: str, store_path: Path | None = None) -> JSONResponse
             )
             vrs_results[target_gene] = vrs_map_result.mappings
             protein_align_results[target_gene] = vrs_map_result.protein_align_result
+    except BlatNotFoundError as e:
+        msg = BLAT_NOT_FOUND_MESSAGE
+        _logger.error("BLAT not found for %s: %s", urn, e)
+        raise HTTPException(status_code=500, detail=msg) from e
+    except BlatKilledError as e:
+        _logger.error("BLAT killed for %s: %s", urn, e)
+        raise HTTPException(status_code=500, detail=str(e)) from e
     except (
+        AlignmentError,
         UnsupportedReferenceSequenceNameSpaceError,
         VrsMapError,
         UnsupportedReferenceSequencePrefixError,

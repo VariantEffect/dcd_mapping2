@@ -4,6 +4,7 @@ import functools
 import logging
 import os
 import shlex
+import signal
 import subprocess
 import tempfile
 from collections.abc import Mapping
@@ -17,6 +18,7 @@ from cool_seq_tool.schemas import Strand
 
 from dcd_mapping.exceptions import (
     AlignmentError,
+    BlatKilledError,
     BlatNotFoundError,
     ResourceAcquisitionError,
     ScoresetNotSupportedError,
@@ -182,6 +184,9 @@ def _run_blat(
     :param min_score: value passed as -minScore to BLAT
     :param out_format: value passed as -out to BLAT
     :return: (process result, aligner_parameters dict)
+    :raise BlatNotFoundError: if the BLAT binary is missing
+    :raise BlatKilledError: if a signal ends BLAT
+    :raise AlignmentError: if BLAT times out or exits with an error
     """
     bin_name = os.environ.get("BLAT_BIN_PATH", "blat")
 
@@ -220,6 +225,9 @@ def _run_blat(
 
     if result.returncode == 127:
         raise BlatNotFoundError
+    if result.returncode < 0:
+        msg = f"BLAT was killed by {signal.Signals(-result.returncode).name} before it finished."
+        raise BlatKilledError(msg)
     if result.returncode != 0:
         msg = f"BLAT process returned error code {result.returncode}: {target_args} {query_file} {out_file}"
         raise AlignmentError(msg)

@@ -8,11 +8,13 @@ Data sources/handlers include:
 * the UniProt web API
 """
 
+import asyncio
 import logging
 import os
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import hgvs
 import httpx
 import polars as pl
@@ -130,24 +132,38 @@ def cdot_rest() -> RESTDataProvider:
 # ---------------------------------- Global ---------------------------------- #
 
 
+UTA_IDLE_CONNECTION_LIFETIME_S = 300
+UTA_MAX_ATTEMPTS = 3
+UTA_MAX_QUERY_TIMEOUTS = 2
+"""A query timeout costs the full command timeout, so it's retried once, not ``UTA_MAX_ATTEMPTS`` times."""
+UTA_BACKOFF_S = 2
+
+_UTA_CONNECTION_ERRORS = (
+    OSError,  # refused, reset, and TimeoutError
+    asyncpg.InterfaceError,  # "connection is closed"
+    asyncpg.PostgresConnectionError,  # dropped mid-operation; not a SQL error, though it's a PostgresError
+)
+
+
 class _TimeoutUtaDatabase(UtaDatabase):
-    """UtaDatabase subclass with an increased command timeout.
+    """UtaDatabase subclass with an increased command timeout and retries.
 
     The upstream default is 60s, which can be insufficient for range queries
     against the public UTA server's ``tx_exon_aln_v`` view.
     """
 
     async def create_pool(self) -> None:
-        """Create connection pool with a 5-minute command timeout."""
-        if not self._connection_pool:
-            import asyncpg
+        """Create a connection pool with a 5-minute command timeout.
 
+        Idle connections are kept long enough to be reused across a mapping run.
+        """
+        if not self._connection_pool:
             self.args = self._get_conn_args()
             try:
                 self._connection_pool = await asyncpg.create_pool(
                     min_size=1,
                     max_size=10,
-                    max_inactive_connection_lifetime=3,
+                    max_inactive_connection_lifetime=UTA_IDLE_CONNECTION_LIFETIME_S,
                     command_timeout=300,
                     host=self.args["host"],
                     port=self.args["port"],
@@ -161,6 +177,53 @@ class _TimeoutUtaDatabase(UtaDatabase):
                 )
                 msg = "Could not create connection pool"
                 raise Exception(msg) from e
+
+    async def fetch_with_retry(self, query: str) -> list[asyncpg.Record]:
+        """Run a read-only query, retrying when the connection fails or the query times out.
+
+        A pooled connection can be dead by the time it's used: BLAT blocks the event loop for minutes,
+        and the pool can't notice a closed connection until the loop runs again.
+
+        Unlike ``execute_query``, this opens no transaction. A single ``SELECT`` doesn't need one, and
+        rolling it back on a dead connection raises an error that hides the original.
+
+        :param query: a single ``SELECT`` statement
+        :return: the query's rows
+        :raise Exception: the last attempt's error, or the first that isn't a connection failure or timeout
+        """
+        query_timeouts = 0
+        attempt = 1
+        while True:
+            try:
+                await self.create_pool()
+                async with self._connection_pool.acquire() as connection:
+                    try:
+                        return await connection.fetch(query)
+                    except TimeoutError:
+                        query_timeouts += 1
+                        # Releasing it would wait, without a limit, for the server to confirm the cancellation.
+                        connection.terminate()
+                        raise
+            except _UTA_CONNECTION_ERRORS as e:
+                if (
+                    attempt >= UTA_MAX_ATTEMPTS
+                    or query_timeouts >= UTA_MAX_QUERY_TIMEOUTS
+                ):
+                    raise
+                delay = UTA_BACKOFF_S * 2 ** (attempt - 1)
+                _logger.warning(
+                    "UTA attempt %d of %d failed, retrying in %d s: %r",
+                    attempt,
+                    UTA_MAX_ATTEMPTS,
+                    delay,
+                    e,
+                )
+
+            # Other pooled connections are likely as stale as the one that failed.
+            if self._connection_pool:
+                await self._connection_pool.expire_connections()
+            await asyncio.sleep(delay)
+            attempt += 1
 
 
 class CoolSeqToolBuilder:
@@ -459,7 +522,7 @@ async def get_protein_accession(transcript: str) -> str | None:
         SELECT pro_ac FROM {uta.schema}.associated_accessions
         WHERE tx_ac = '{transcript}'
         """  # noqa: S608
-        result = await uta.execute_query(query)
+        result = await uta.fetch_with_retry(query)
     except Exception as e:
         _logger.exception(
             "Failed to get protein accession for transcript %s", transcript
@@ -490,7 +553,7 @@ async def get_transcripts(
         AND alt_ac = '{chromosome_ac}'
         AND tx_ac NOT LIKE 'NR_%';
         """  # noqa: S608
-        result = await uta.execute_query(query)
+        result = await uta.fetch_with_retry(query)
     except Exception as e:
         _logger.exception(
             "Failed to get transcripts for %s:%d-%d", chromosome_ac, start, end
